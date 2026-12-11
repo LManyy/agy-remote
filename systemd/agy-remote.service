@@ -1,0 +1,18 @@
+[Unit]
+Description=agy-remote ACP Remote Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/agy-remote
+ExecStart=%h/.local/bin/agy-remote --data-dir %h/.local/share/agy-remote --static-dir %h/.local/share/agy-remote/frontend/dist
+Restart=always
+RestartSec=2
+TimeoutStopSec=150
+KillMode=mixed
+Environment=RUST_LOG=info,remote_server=debug,acp_core=debug,agy_ext=debug
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

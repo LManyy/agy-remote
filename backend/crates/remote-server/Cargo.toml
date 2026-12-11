@@ -1,0 +1,35 @@
+[package]
+name = "remote-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+acp-core.workspace = true
+agy-ext.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+chrono.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+ipnet.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

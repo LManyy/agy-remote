@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AgyRemote</string>
+    <string name="action_refresh">刷新</string>
+    <string name="action_restart">重启服务</string>
+    <string name="action_settings">配置</string>
+    <string name="channel_resident_name">后台连接常驻</string>
+    <string name="channel_resident_desc">保持与 agy-remote 服务连接，接收实时消息与审批提醒</string>
+    <string name="channel_message_name">会话消息通知</string>
+    <string name="channel_message_desc">展示会话正文摘要（可在系统设置中自定义提示音）</string>
+    <string name="channel_approval_name">审批提醒</string>
+    <string name="channel_approval_desc">终端需要权限审批或确认时使用 agy-remote 默认提示音提醒</string>
+</resources>

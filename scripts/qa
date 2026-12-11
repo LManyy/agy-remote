@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""QA 链式问答 CLI 工具（供 Agent 只读查询与单向追加回复）。"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import fcntl
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+MAX_BACKUPS = 3
+
+
+def _now_iso() -> str:
+  return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _lock_path_for(qa_file: Path) -> Path:
+  return qa_file.parent / f"{qa_file.name}.lock"
+
+
+def _backup_dir_for(qa_file: Path) -> Path:
+  return qa_file.parent / "backups"
+
+
+def _load_doc(qa_file: Path) -> dict[str, Any]:
+  if not qa_file.exists():
+    raise FileNotFoundError(f"QA 文件不存在：{qa_file}")
+  raw = qa_file.read_text(encoding="utf-8")
+  data = json.loads(raw)
+  if not isinstance(data, dict) or not isinstance(data.get("chains"), list):
+    raise ValueError(f"QA 文件格式无效：{qa_file}")
+  return data
+
+
+def _backup_file(qa_file: Path, rev: int) -> None:
+  if not qa_file.exists():
+    return
+  backup_dir = _backup_dir_for(qa_file)
+  backup_dir.mkdir(parents=True, exist_ok=True)
+  stamp = _dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+  target = backup_dir / f"qa.r{rev:06d}.{stamp}.json"
+  shutil.copy2(qa_file, target)
+
+  backups = sorted(
+      [p for p in backup_dir.iterdir() if p.is_file() and p.name.endswith(".json")],
+      key=lambda p: (p.stat().st_mtime_ns, p.name),
+  )
+  while len(backups) > MAX_BACKUPS:
+    oldest = backups.pop(0)
+    try:
+      oldest.unlink()
+    except OSError:
+      pass
+
+
+def _atomic_write_json(qa_file: Path, data: dict[str, Any]) -> None:
+  qa_file.parent.mkdir(parents=True, exist_ok=True)
+  fd, tmp_name = tempfile.mkstemp(prefix=".qa_tmp_", suffix=".json", dir=str(qa_file.parent))
+  try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+      json.dump(data, fh, ensure_ascii=False, indent=2)
+      fh.write("\n")
+      fh.flush()
+      os.fsync(fh.fileno())
+    os.replace(tmp_name, qa_file)
+  except Exception:
+    try:
+      os.unlink(tmp_name)
+    except OSError:
+      pass
+    raise
+
+
+def _chain_status(chain: dict[str, Any]) -> str:
+  nodes = chain.get("nodes") or []
+  active_nodes = [n for n in nodes if not n.get("done", False)]
+  if not active_nodes:
+    return "done"
+  latest = active_nodes[-1]
+  if latest.get("role") == "U" and bool(latest.get("submitted", False)):
+    return "pending"
+  return "waiting_user"
+
+
+def _next_node_id(chain: dict[str, Any]) -> str:
+  nodes = chain.get("nodes") or []
+  max_num = 0
+  for n in nodes:
+    nid = str(n.get("id") or "")
+    if nid.startswith("n") and nid[1:].isdigit():
+      max_num = max(max_num, int(nid[1:]))
+  return f"n{max_num + 1}"
+
+
+def _cmd_list(qa_file: Path, show_all: bool) -> int:
+  lock_path = _lock_path_for(qa_file)
+  lock_path.parent.mkdir(parents=True, exist_ok=True)
+  with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_SH)
+    try:
+      doc = _load_doc(qa_file)
+    finally:
+      fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+  chains = doc.get("chains") or []
+  omitted_done = 0
+  omitted_waiting = 0
+  shown = 0
+
+  print(f"QA rev={doc.get('rev', 0)} file={qa_file}")
+  for chain in chains:
+    status = _chain_status(chain)
+    if not show_all and status != "pending":
+      if status == "done":
+        omitted_done += 1
+      else:
+        omitted_waiting += 1
+      continue
+
+    shown += 1
+    cid = chain.get("id", "?")
+    title = str(chain.get("title") or "").strip()
+    nodes = chain.get("nodes") or []
+    done_count = sum(1 for n in nodes if n.get("done", False))
+    active_nodes = [n for n in nodes if not n.get("done", False)]
+
+    header = f"\n[{cid}] status={status}"
+    if title:
+      header += f" title={title}"
+    print(header)
+    if done_count > 0:
+      print(f"│ [done: {done_count} nodes omitted]")
+
+    for idx, node in enumerate(active_nodes):
+      role = node.get("role", "?")
+      nid = node.get("id", "?")
+      submitted = node.get("submitted", True)
+      tag = f"{role}({nid})" if submitted else f"{role}({nid},draft)"
+      bullet = "◎" if idx == len(active_nodes) - 1 else "●"
+      print(f"{bullet} {tag}")
+      content = str(node.get("content") or "").rstrip()
+      lines = content.splitlines() or [""]
+      for line in lines:
+        print(f"│ {line}")
+
+  if shown == 0:
+    print("\n(无待回复的 QA 链)")
+  if not show_all and (omitted_done > 0 or omitted_waiting > 0):
+    print(f"\nomitted: {omitted_done} done, {omitted_waiting} waiting_user")
+  return 0
+
+
+def _cmd_show(qa_file: Path, chain_id: str) -> int:
+  lock_path = _lock_path_for(qa_file)
+  lock_path.parent.mkdir(parents=True, exist_ok=True)
+  with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_SH)
+    try:
+      doc = _load_doc(qa_file)
+    finally:
+      fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+  target = None
+  for chain in doc.get("chains") or []:
+    if str(chain.get("id")) == chain_id:
+      target = chain
+      break
+  if target is None:
+    print(f"[ERROR] 未找到 QA 链：{chain_id}", file=sys.stderr)
+    return 1
+
+  status = _chain_status(target)
+  title = str(target.get("title") or "").strip()
+  header = f"[{chain_id}] status={status}"
+  if title:
+    header += f" title={title}"
+  print(header)
+
+  nodes = target.get("nodes") or []
+  for idx, node in enumerate(nodes):
+    role = node.get("role", "?")
+    nid = node.get("id", "?")
+    done = bool(node.get("done", False))
+    submitted = bool(node.get("submitted", True))
+    flags = []
+    if done:
+      flags.append("done")
+    if not submitted:
+      flags.append("draft")
+    flag_str = f",{','.join(flags)}" if flags else ""
+    bullet = "◎" if idx == len(nodes) - 1 else "●"
+    print(f"{bullet} {role}({nid}{flag_str})")
+    content = str(node.get("content") or "").rstrip()
+    lines = content.splitlines() or [""]
+    for line in lines:
+      print(f"│ {line}")
+  return 0
+
+
+def _cmd_append(qa_file: Path, chain_id: str, content_arg: str) -> int:
+  if content_arg == "-":
+    content = sys.stdin.read()
+  else:
+    content = content_arg
+  content = content.strip()
+  if not content:
+    print("[ERROR] 回复内容不能为空", file=sys.stderr)
+    return 1
+
+  lock_path = _lock_path_for(qa_file)
+  lock_path.parent.mkdir(parents=True, exist_ok=True)
+  with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    try:
+      doc = _load_doc(qa_file)
+      target = None
+      for chain in doc.get("chains") or []:
+        if str(chain.get("id")) == chain_id:
+          target = chain
+          break
+      if target is None:
+        print(f"[ERROR] 未找到 QA 链：{chain_id}", file=sys.stderr)
+        return 1
+
+      status = _chain_status(target)
+      if status != "pending":
+        print(
+            f"[ERROR] 链 {chain_id} 当前状态为 {status}，一条 QA 链在一轮 QA 中只允许对已提交的待回复问题追加一条回复",
+            file=sys.stderr,
+        )
+        return 2
+
+      old_rev = int(doc.get("rev", 0))
+      _backup_file(qa_file, old_rev)
+
+      new_id = _next_node_id(target)
+      target.setdefault("nodes", []).append(
+          {
+              "id": new_id,
+              "role": "A",
+              "content": content,
+              "submitted": True,
+              "done": False,
+              "created_at": _now_iso(),
+          }
+      )
+      target["rev"] = int(target.get("rev", 0)) + 1
+      doc["rev"] = old_rev + 1
+      _atomic_write_json(qa_file, doc)
+    finally:
+      fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+  print(f"[OK] 已向链 {chain_id} 追加回复 {new_id}（rev={doc['rev']}）")
+  return 0
+
+
+def _cmd_batch(qa_file: Path, source_arg: str) -> int:
+  if source_arg != "-":
+    print("[ERROR] qa batch 仅支持通过标准输入（-）传入严格 JSON 对象", file=sys.stderr)
+    return 1
+  raw = sys.stdin.read()
+  try:
+    payload = json.loads(raw)
+  except json.JSONDecodeError as exc:
+    print(f"[ERROR] JSON 解析失败：{exc}", file=sys.stderr)
+    return 1
+
+  if not isinstance(payload, dict) or not payload:
+    print("[ERROR] 批量输入必须是非空 JSON 对象，格式为 {\"<chain_id>\": \"<回复内容>\"}", file=sys.stderr)
+    return 1
+
+  normalized: list[tuple[str, str]] = []
+  for cid, val in payload.items():
+    if not isinstance(cid, str) or not cid.strip():
+      print("[ERROR] JSON 键必须是非空 chain_id 字符串", file=sys.stderr)
+      return 1
+    if not isinstance(val, str) or not val.strip():
+      print(f"[ERROR] 链 {cid} 的回复内容必须是非空字符串", file=sys.stderr)
+      return 1
+    normalized.append((cid.strip(), val.strip()))
+
+  lock_path = _lock_path_for(qa_file)
+  lock_path.parent.mkdir(parents=True, exist_ok=True)
+  with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    try:
+      doc = _load_doc(qa_file)
+      chain_map = {str(c.get("id")): c for c in (doc.get("chains") or [])}
+
+      # 先全量校验，任一链不合法则整批拒绝
+      for cid, _ in normalized:
+        target = chain_map.get(cid)
+        if target is None:
+          print(f"[ERROR] 未找到 QA 链：{cid}", file=sys.stderr)
+          return 1
+        status = _chain_status(target)
+        if status != "pending":
+          print(
+              f"[ERROR] 链 {cid} 当前状态为 {status}，一条 QA 链在一轮 QA 中只允许对已提交的待回复问题追加一条回复",
+              file=sys.stderr,
+          )
+          return 2
+
+      old_rev = int(doc.get("rev", 0))
+      _backup_file(qa_file, old_rev)
+      now = _now_iso()
+      added: list[str] = []
+      for cid, content in normalized:
+        target = chain_map[cid]
+        new_id = _next_node_id(target)
+        target.setdefault("nodes", []).append(
+            {
+                "id": new_id,
+                "role": "A",
+                "content": content,
+                "submitted": True,
+                "done": False,
+                "created_at": now,
+            }
+        )
+        target["rev"] = int(target.get("rev", 0)) + 1
+        added.append(f"{cid}:{new_id}")
+
+      doc["rev"] = old_rev + 1
+      _atomic_write_json(qa_file, doc)
+    finally:
+      fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+  print(f"[OK] 已批量追加回复 {', '.join(added)}（rev={doc['rev']}）")
+  return 0
+
+
+def _print_usage() -> None:
+  print(
+      "用法：\n"
+      "  qa list <file> [--all]          查看待回复的 QA 链\n"
+      "  qa show <file> <chain_id>       查看指定 QA 链的完整历史（仅上下文不足时使用）\n"
+      "  qa batch <file> -               从 stdin 读取严格 JSON 对象批量追加回复\n"
+      "  qa <file> <chain_id> <content>  向待回复链追加一条回复（content 为 - 时从 stdin 读取）",
+      file=sys.stderr,
+  )
+
+
+def main(argv: list[str]) -> int:
+  if len(argv) < 2 or argv[1] in ("-h", "--help"):
+    _print_usage()
+    return 0
+
+  cmd = argv[1]
+  try:
+    if cmd == "list":
+      if len(argv) < 3:
+        _print_usage()
+        return 1
+      qa_file = Path(argv[2]).expanduser()
+      show_all = "--all" in argv[3:]
+      return _cmd_list(qa_file, show_all)
+
+    if cmd == "show":
+      if len(argv) < 4:
+        _print_usage()
+        return 1
+      qa_file = Path(argv[2]).expanduser()
+      return _cmd_show(qa_file, argv[3])
+
+    if cmd == "batch":
+      if len(argv) < 4:
+        _print_usage()
+        return 1
+      qa_file = Path(argv[2]).expanduser()
+      return _cmd_batch(qa_file, argv[3])
+
+    if len(argv) < 4:
+      _print_usage()
+      return 1
+    qa_file = Path(argv[1]).expanduser()
+    chain_id = argv[2]
+    content_arg = argv[3]
+    return _cmd_append(qa_file, chain_id, content_arg)
+  except Exception as exc:
+    print(f"[ERROR] {exc}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+  sys.exit(main(sys.argv))
