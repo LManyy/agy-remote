@@ -1417,6 +1417,9 @@ export const useRemoteStore = defineStore('remote', () => {
 
   const undoingSessionId = ref<string | null>(null)
   const isUndoing = computed(() => Boolean(undoingSessionId.value))
+  function isSessionUndoing(sessionId: string | null | undefined): boolean {
+    return Boolean(sessionId && undoingSessionId.value === sessionId)
+  }
   const inFlightLifecycleSids = new Set<string>()
 
   async function openSession(payload: {
@@ -2330,6 +2333,7 @@ export const useRemoteStore = defineStore('remote', () => {
     reorderSessions,
     undoingSessionId,
     isUndoing,
+    isSessionUndoing,
     undoLastTurn,
     respondApproval,
     testApprovalSound: playApprovalChime,

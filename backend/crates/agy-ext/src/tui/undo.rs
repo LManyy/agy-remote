@@ -114,17 +114,31 @@ async fn execute_single_undo_on_session(session: &TuiSession) -> Result<(), TuiE
     )
     .await?;
 
-  // 2. 选中最后 1 轮并回车确认
+  // 2. 选中最后 1 轮，先检查是否被 agy 标记为不可回滚（can't rewind here），再决定是否回车确认
   session.send_key("Up").await?;
-  tokio::time::sleep(Duration::from_millis(200)).await;
+  tokio::time::sleep(Duration::from_millis(250)).await;
+  let after_up = session.capture_frame().await?;
+  if after_up
+    .footer_lines
+    .iter()
+    .chain(after_up.history_lines.iter())
+    .chain(after_up.input_lines.iter())
+    .any(|line| line.contains("can't rewind here"))
+  {
+    let _ = session.send_key("Escape").await;
+    return Err(TuiError::InvalidInput(
+      "当前检查点已被 agy 压缩清理（can't rewind here），无法执行 /undo".to_string(),
+    ));
+  }
   session.send_key("Enter").await?;
 
-  // 3. 精确匹配菜单消失且输入框出现回填草稿
+  // 3. 精确匹配菜单消失且回到空闲态（或输入框出现回填草稿）
+  // agy v1.6.1 回滚成功后输入框可能恢复为空占位符，不再强依赖输入框草稿
   let settled = session
     .wait_frame_progressive(
-      "confirm /undo menu closed and input restored",
+      "confirm /undo menu closed and settled",
       Duration::from_secs(12),
-      |f| is_rewind_menu_closed(f) && has_restored_input_draft(f),
+      |f| is_rewind_menu_closed(f) && (f.is_clean_idle() || has_restored_input_draft(f)),
     )
     .await?;
 

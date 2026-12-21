@@ -169,6 +169,12 @@ export function handleEmacsTextareaKeydown(
   const ctrlOnly = hasCtrl && !event.shiftKey
   const altOnly = hasAlt && !event.shiftKey
 
+  // Ctrl-Shift-A：全选当前输入框文本（供 xremap Super_L-a 映射使用，不与 Ctrl-A 移至行首冲突）
+  if (hasCtrl && event.shiftKey && (key === 'a' || event.code === 'KeyA')) {
+    event.preventDefault()
+    el.select()
+    return true
+  }
   // 显式放行原生撤销/重做、复制/剪切/粘贴与全局标签切换
   if (hasCtrl && (key === 'z' || key === 'tab')) {
     return false

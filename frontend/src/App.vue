@@ -110,9 +110,11 @@ function getPrimaryTabs() {
 }
 
 function cyclePrimaryTab(step: 1 | -1) {
-  const list = getPrimaryTabs()
-  if (list.length < 2) return
+  // Ctrl-Tab / Ctrl-Shift-Tab 仅在已启动（非 faulted）的主标签会话内循环切换
+  const list = getPrimaryTabs().filter(s => s.run_state !== 'faulted')
+  if (list.length === 0) return
   const curIdx = list.findIndex(s => s.session_id === store.selectedSessionId)
+  if (list.length === 1 && curIdx === 0) return
   const nextIdx = curIdx < 0 ? 0 : (curIdx + step + list.length) % list.length
   const target = list[nextIdx]
   if (target) {
@@ -191,6 +193,23 @@ function handleCaptureShortcut(event: KeyboardEvent) {
     }
     return
   }
+  // Ctrl-F（编辑器失焦态）：在捕获阶段唤出悬浮搜索栏，兼容中文输入法
+  if (
+    hasOnlyCtrl &&
+    (event.key.toLowerCase() === 'f' || event.code === 'KeyF') &&
+    !isEditableElement(event.target) &&
+    !qaModalSessionId.value &&
+    !controlsModalOpen.value &&
+    !store.activeApproval
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const selectedText = window.getSelection()?.toString().trim() || ''
+    chatSearchInitialQuery.value = selectedText.includes('\n') ? selectedText.split('\n')[0]!.trim() : selectedText
+    chatSearchOpen.value = true
+    chatSearchFocusSeq.value += 1
+    return
+  }
   // Tab（无修饰键）：除弹窗遮挡外，含主文本框聚焦态一律直接切换项目管理侧边面板
   if (!event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key === 'Tab') {
     if (qaModalSessionId.value || controlsModalOpen.value || store.activeApproval) {
@@ -256,11 +275,6 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     window.dispatchEvent(new CustomEvent('agy:nav-space', { detail: { cid: targetCid } }))
     return
   }
-  if (ctrlOnly && key === 'f') {
-    event.preventDefault()
-    chatSearchOpen.value = true
-    return
-  }
   if ((noMod && key === 'j') || (ctrlOnly && key === 'n')) {
     event.preventDefault()
     window.dispatchEvent(new CustomEvent('agy:nav-line', { detail: { cid: targetCid, delta: 1 } }))
@@ -318,6 +332,8 @@ function reloadPage() {
 const qaModalSessionId = ref<string | null>(null)
 const projectManagerOpen = ref(false)
 const chatSearchOpen = ref(false)
+const chatSearchFocusSeq = ref(0)
+const chatSearchInitialQuery = ref('')
 
 function handleOpenQaEvent(event: Event) {
   const sid = (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId
@@ -617,12 +633,12 @@ watch(() => store.selectedSessionId, (cid) => {
       </div>
     </div>
 
-    <!-- 服务优雅退出/重启 或 /undo 回滚期间全局冻结蒙板：禁止会话栏、设置与文本框全部操作 -->
+    <!-- 服务优雅退出/重启期间全局冻结蒙板（/undo 仅冻结当前会话与标签操作，不全局冻结） -->
     <div
-      v-if="store.isServiceDraining || store.isUndoing"
+      v-if="store.isServiceDraining"
       role="alertdialog"
       aria-modal="true"
-      :aria-label="store.isUndoing ? '正在执行回滚' : '服务正在重启'"
+      aria-label="服务正在重启"
       class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/45 px-4 backdrop-blur-[2px]"
       @click.stop.prevent
       @mousedown.stop.prevent
@@ -631,12 +647,8 @@ watch(() => store.selectedSessionId, (cid) => {
       <div class="flex max-w-sm items-center gap-3 rounded-2xl border border-amber-300/80 bg-white/95 px-5 py-4 text-sm text-slate-800 shadow-2xl">
         <span class="inline-block size-4 shrink-0 animate-spin rounded-full border-2 border-amber-500 border-t-transparent" />
         <div class="min-w-0">
-          <p class="font-semibold text-slate-900">
-            {{ store.isUndoing ? '正在执行回滚（/undo）' : '服务正在重启 / 优雅退出' }}
-          </p>
-          <p class="mt-0.5 text-xs text-slate-600">
-            {{ store.isUndoing ? '当前界面已临时冻结，回滚并重建会话后自动恢复…' : '当前界面已临时冻结，服务恢复后将自动重连…' }}
-          </p>
+          <p class="font-semibold text-slate-900">服务正在重启 / 优雅退出</p>
+          <p class="mt-0.5 text-xs text-slate-600">当前界面已临时冻结，服务恢复后将自动重连…</p>
         </div>
       </div>
     </div>
@@ -644,6 +656,11 @@ watch(() => store.selectedSessionId, (cid) => {
     <!-- 会话级 QA 链式问答面板 -->
     <QaModal :session-id="qaModalSessionId" @close="qaModalSessionId = null" />
     <!-- 失焦态 Ctrl-F 悬浮搜索栏 -->
-    <ChatSearchBar :open="chatSearchOpen" @close="chatSearchOpen = false" />
+    <ChatSearchBar
+      :open="chatSearchOpen"
+      :focus-trigger="chatSearchFocusSeq"
+      :initial-query="chatSearchInitialQuery"
+      @close="chatSearchOpen = false"
+    />
   </div>
 </template>

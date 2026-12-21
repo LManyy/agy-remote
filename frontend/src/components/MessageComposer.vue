@@ -30,7 +30,7 @@ const running = computed(() => session.value?.run_state === 'running' || waiting
 const faulted = computed(() => session.value?.run_state === 'faulted')
 const closing = computed(() => session.value?.run_state === 'closing')
 const restarting = computed(() => Boolean(effectiveSid.value && store.isSessionRestarting(effectiveSid.value)))
-const controlsDisabled = computed(() => !session.value || starting.value || faulted.value || closing.value || restarting.value || busy.value)
+const controlsDisabled = computed(() => !session.value || starting.value || faulted.value || closing.value || restarting.value || busy.value || store.isSessionUndoing(effectiveSid.value))
 const modeOption = computed(() => session.value?.config_options?.find(o => o.id === 'mode') ?? null)
 const modelOption = computed(() => session.value?.config_options?.find(o => o.id === 'model') ?? null)
 const thoughtOption = computed(() => session.value?.config_options?.find(o => o.id === 'thought_level') ?? null)
@@ -573,6 +573,29 @@ watch(menuOpen, open => {
 })
 
 function handleMenuKeydownCapture(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    const hasOpenPanel = Boolean(
+      previewImage.value ||
+      quotaOpen.value ||
+      menuOpen.value ||
+      modelMenuOpen.value ||
+      modeMenuOpen.value ||
+      thoughtMenuOpen.value ||
+      restartMenuOpen.value ||
+      backupOpen.value,
+    )
+    if (hasOpenPanel) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (previewImage.value) {
+        closeImagePreview()
+      } else {
+        closeAllPopovers()
+        backupOpen.value = false
+      }
+      return
+    }
+  }
   if (!menuOpen.value) return
   const key = event.key.toLowerCase()
   const ctrlOnly = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey

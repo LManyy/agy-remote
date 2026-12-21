@@ -493,7 +493,12 @@ const canPinSelectedToSplit = computed(() => {
 
     <div
       v-if="actionsVisible && actionSession"
-      class="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/90 px-2.5 py-1 text-xs text-slate-600 sm:px-3"
+      class="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/90 px-2.5 py-1 text-xs text-slate-600 transition-opacity sm:px-3"
+      :class="
+        store.isSessionUndoing(actionSession.session_id) || store.isSessionRestarting(actionSession.session_id)
+          ? 'pointer-events-none opacity-45'
+          : ''
+      "
       @mouseenter="handleActionsMouseEnter"
       @mouseleave="handleActionsMouseLeave"
       @pointerdown.passive="scheduleAutoHide()"
@@ -592,7 +597,7 @@ const canPinSelectedToSplit = computed(() => {
       <div v-else class="flex shrink-0 items-center gap-0.5">
         <button
           type="button"
-          :disabled="actionSession.run_state === 'faulted' || actionSession.run_state === 'closing'"
+          :disabled="actionSession.run_state === 'faulted' || actionSession.run_state === 'closing' || store.isSessionUndoing(actionSession.session_id)"
           :title="actionSession.run_state === 'faulted' ? '会话未连接' : '停止会话（释放进程并保留标签）'"
           aria-label="停止会话"
           class="grid size-6 place-items-center rounded-md text-slate-500 hover:bg-amber-50 hover:text-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
@@ -602,7 +607,7 @@ const canPinSelectedToSplit = computed(() => {
         </button>
         <button
           type="button"
-          :disabled="actionSession.run_state === 'faulted' || actionSession.run_state === 'closing'"
+          :disabled="actionSession.run_state === 'faulted' || actionSession.run_state === 'closing' || store.isSessionUndoing(actionSession.session_id)"
           :title="actionSession.run_state === 'faulted' ? '会话未连接，暂不可重命名' : '重命名会话'"
           aria-label="重命名会话"
           class="grid size-6 place-items-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
@@ -612,7 +617,7 @@ const canPinSelectedToSplit = computed(() => {
         </button>
         <button
           type="button"
-          :disabled="actionSession.run_state === 'faulted' || actionSession.run_state === 'closing'"
+          :disabled="actionSession.run_state === 'faulted' || actionSession.run_state === 'closing' || store.isSessionUndoing(actionSession.session_id)"
           :title="actionSession.run_state === 'faulted' ? '会话未连接，暂不可刷新' : '刷新会话状态'"
           aria-label="刷新会话状态"
           class="grid size-6 place-items-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"

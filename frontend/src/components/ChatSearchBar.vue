@@ -4,6 +4,8 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-vue-next'
 
 const props = defineProps<{
   open: boolean
+  focusTrigger?: number
+  initialQuery?: string
 }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -117,6 +119,13 @@ function jump(delta: 1 | -1) {
 function handleKeydown(event: KeyboardEvent) {
   const key = event.key.toLowerCase()
   const ctrlOnly = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+  if (ctrlOnly && (key === 'f' || event.code === 'KeyF')) {
+    event.preventDefault()
+    event.stopPropagation()
+    inputRef.value?.focus()
+    inputRef.value?.select()
+    return
+  }
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -138,14 +147,18 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 watch(
-  () => props.open,
-  async open => {
+  () => [props.open, props.focusTrigger] as const,
+  async ([open]) => {
     if (open) {
+      if (props.initialQuery) {
+        query.value = props.initialQuery
+      }
       await nextTick()
       inputRef.value?.focus()
       inputRef.value?.select()
       if (query.value.trim()) runSearch()
     } else {
+      inputRef.value?.blur()
       clearHighlights()
     }
   },
